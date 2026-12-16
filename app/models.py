@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    JSON,
     ForeignKey,
     Integer,
     Numeric,
@@ -46,6 +47,8 @@ class Bill(Base):
     patient_age: Mapped[int | None] = mapped_column(Integer)
     patient_gender: Mapped[str | None] = mapped_column(String(10))
     doctor_name: Mapped[str | None] = mapped_column(String(200))
+    patient_phone: Mapped[str | None] = mapped_column(String(20))
+    patient_address: Mapped[str | None] = mapped_column(String(300))
     payment_mode: Mapped[str] = mapped_column(String(20), default="Cash")
     total: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     created_at: Mapped[datetime] = mapped_column(
@@ -54,6 +57,9 @@ class Bill(Base):
 
     items: Mapped[list["BillItem"]] = relationship(
         back_populates="bill", cascade="all, delete-orphan", lazy="selectin", order_by="BillItem.id"
+    )
+    charges: Mapped[list["BillCharge"]] = relationship(
+        back_populates="bill", cascade="all, delete-orphan", lazy="selectin", order_by="BillCharge.id"
     )
 
 
@@ -73,6 +79,72 @@ class BillItem(Base):
     quantity: Mapped[int] = mapped_column(Integer)
 
     bill: Mapped[Bill] = relationship(back_populates="items")
+
+
+class BillCharge(Base):
+    """A non-medicine line on a bill: consultation, lab tests, nursing/bed or room charges."""
+
+    __tablename__ = "bill_charges"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_bill_charge_quantity_positive"),
+        CheckConstraint("price >= 0", name="ck_bill_charge_price_non_negative"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bill_id: Mapped[int] = mapped_column(ForeignKey("bills.id", ondelete="CASCADE"), index=True)
+    category: Mapped[str] = mapped_column(String(20))
+    description: Mapped[str] = mapped_column(String(200))
+    price: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+
+    bill: Mapped[Bill] = relationship(back_populates="charges")
+
+
+class StockHistory(Base):
+    """One row per change to a medicine batch: who did it, when, and the old and new values.
+    Medicine and user details are copied in (no foreign keys) so the record outlives both."""
+
+    __tablename__ = "stock_history"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    medicine_id: Mapped[int] = mapped_column(Integer, index=True)
+    medicine_name: Mapped[str] = mapped_column(String(200))
+    batch_no: Mapped[str] = mapped_column(String(50))
+    # added, edited, deleted, sold or bill_deleted
+    action: Mapped[str] = mapped_column(String(20), index=True)
+    # [{"field": "quantity", "old": 40, "new": 50}, ...]; old/new is null when added/deleted.
+    changes: Mapped[list] = mapped_column(JSON, default=list)
+    bill_id: Mapped[int | None] = mapped_column(Integer)
+    user_id: Mapped[int] = mapped_column(Integer)
+    user_name: Mapped[str] = mapped_column(String(200))
+    user_login: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+
+
+class LabReport(Base):
+    """A lab report. Tests, readings and charges are stored as a JSON snapshot so later changes
+    to the test catalogue (names, prices, reference ranges) never alter a saved report."""
+
+    __tablename__ = "lab_reports"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    patient_name: Mapped[str] = mapped_column(String(200), index=True)
+    patient_age: Mapped[int | None] = mapped_column(Integer)
+    patient_gender: Mapped[str | None] = mapped_column(String(10))
+    patient_phone: Mapped[str | None] = mapped_column(String(20))
+    doctor_name: Mapped[str | None] = mapped_column(String(200))
+    collected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    total: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    charges: Mapped[list] = mapped_column(JSON, default=list)
+    tests: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
 
 
 class User(Base):

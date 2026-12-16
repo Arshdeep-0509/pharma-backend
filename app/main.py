@@ -6,7 +6,7 @@ from sqlalchemy import text
 
 from app.config import settings
 from app.database import Base, engine
-from app.routers import auth, bills, medicines, users
+from app.routers import auth, bills, lab_reports, medicines, stock_history, users
 from app.security import get_current_user
 
 
@@ -28,7 +28,9 @@ def _add_missing_columns() -> None:
             " ADD COLUMN IF NOT EXISTS patient_age INTEGER,"
             " ADD COLUMN IF NOT EXISTS patient_gender VARCHAR(10),"
             " ADD COLUMN IF NOT EXISTS doctor_name VARCHAR(200),"
-            " ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(20) NOT NULL DEFAULT 'Cash'"
+            " ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(20) NOT NULL DEFAULT 'Cash',"
+            " ADD COLUMN IF NOT EXISTS patient_phone VARCHAR(20),"
+            " ADD COLUMN IF NOT EXISTS patient_address VARCHAR(300)"
         ))
         conn.execute(text("ALTER TABLE bill_items ADD COLUMN IF NOT EXISTS expiry_date DATE"))
         # Login identifiers became emails (up to 254 chars) after the table was first created.
@@ -51,6 +53,8 @@ app.include_router(users.router)
 _login_required = [Depends(get_current_user)]
 app.include_router(medicines.router, dependencies=_login_required)
 app.include_router(bills.router, dependencies=_login_required)
+app.include_router(lab_reports.router, dependencies=_login_required)
+app.include_router(stock_history.router)  # admins and developers only, see the router
 
 
 @app.get("/api/health", tags=["health"])

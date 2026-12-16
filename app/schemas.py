@@ -2,7 +2,15 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, PlainSerializer, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    StringConstraints,
+    model_validator,
+)
 from pydantic.alias_generators import to_camel
 
 from app.identity import normalize_email, normalize_phone
@@ -43,15 +51,44 @@ class BillItemIn(BaseModel):
     quantity: Annotated[int, Field(ge=1)]
 
 
+ChargeCategory = Literal["Consultation", "Lab", "Nursing", "Room", "Other"]
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+
+
+class BillChargeIn(BaseModel):
+    """Consultation, lab, nursing/bed, room or other charge. The amount is whatever the
+    counter entered — catalogue prices are only defaults."""
+
+    model_config = _config
+
+    category: ChargeCategory
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    price: Price
+    quantity: Annotated[int, Field(ge=1, le=1000)] = 1
+
+
+class BillChargeOut(BillChargeIn):
+    price: Amount
+
+
 class BillIn(BaseModel):
     model_config = _config
 
-    customer_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None
+    customer_name: ShortText | None = None
     patient_age: Annotated[int, Field(ge=0, le=150)] | None = None
     patient_gender: Literal["M", "F", "O"] | None = None
-    doctor_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] | None = None
+    doctor_name: ShortText | None = None
+    patient_phone: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)] | None = None
+    patient_address: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] | None = None
     payment_mode: Literal["Cash", "UPI", "Card"] = "Cash"
-    items: Annotated[list[BillItemIn], Field(min_length=1)]
+    items: list[BillItemIn] = []
+    charges: Annotated[list[BillChargeIn], Field(max_length=100)] = []
+
+    @model_validator(mode="after")
+    def _not_empty(self):
+        if not self.items and not self.charges:
+            raise ValueError("Add at least one medicine or charge to the bill")
+        return self
 
 
 class BillItemOut(BaseModel):
@@ -73,12 +110,121 @@ class BillOut(BaseModel):
     patient_age: int | None
     patient_gender: str | None
     doctor_name: str | None
+    patient_phone: str | None = None
+    patient_address: str | None = None
     payment_mode: str
     total: Amount
     created_at: datetime
     items: list[BillItemOut]
+    charges: list[BillChargeOut] = []
 
 
+class BillPage(BaseModel):
+    model_config = _config
+
+    items: list[BillOut]
+    total: int
+    page: int
+    page_size: int
+
+
+# --- Stock history -----------------------------------------------------------------------
+
+StockAction = Literal["added", "edited", "deleted", "sold", "bill_deleted"]
+
+
+class StockChange(BaseModel):
+    model_config = _config
+
+    field: str
+    old: str | int | float | None
+    new: str | int | float | None
+
+
+class StockHistoryOut(BaseModel):
+    model_config = _config
+
+    id: int
+    medicine_id: int
+    medicine_name: str
+    batch_no: str
+    action: StockAction
+    changes: list[StockChange]
+    bill_id: int | None
+    user_name: str
+    user_login: str
+    created_at: datetime
+
+
+class StockHistoryPage(BaseModel):
+    model_config = _config
+
+    items: list[StockHistoryOut]
+    total: int
+    page: int
+    page_size: int
+
+
+# --- Lab reports -------------------------------------------------------------------------
+
+def Text(max_length: int):  # noqa: N802 - used like a type
+    return Annotated[str, StringConstraints(strip_whitespace=True, max_length=max_length)]
+
+
+class LabResult(BaseModel):
+    """One reading row, e.g. Haemoglobin 13.2 g/dL (13-17). Unit, reference and method are
+    copied from the catalogue when the report is created so the report is self-contained."""
+
+    model_config = _config
+
+    section: Text(100) | None = None
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
+    value: Text(100) = ""
+    unit: Text(50) | None = None
+    reference: Text(300) | None = None
+    method: Text(150) | None = None
+    flag: Literal["H", "L"] | None = None
+
+
+class LabTest(BaseModel):
+    model_config = _config
+
+    code: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=30)]
+    short_name: Text(100)
+    full_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    department: Text(100) | None = None
+    sample_type: Text(60) | None = None
+    results: Annotated[list[LabResult], Field(max_length=80)]
+    comments: Annotated[list[Text(1000)], Field(max_length=20)] = []
+
+
+class LabCharge(BaseModel):
+    """A priced line: a package (e.g. Complete Health Checkup) or a single test."""
+
+    model_config = _config
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    amount: Price
+
+
+class LabReportIn(BaseModel):
+    model_config = _config
+
+    patient_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    patient_age: Annotated[int, Field(ge=0, le=150)] | None = None
+    patient_gender: Literal["M", "F", "O"] | None = None
+    patient_phone: Text(20) | None = None
+    doctor_name: ShortText | None = None
+    collected_at: datetime | None = None
+    tests: Annotated[list[LabTest], Field(min_length=1, max_length=40)]
+    charges: Annotated[list[LabCharge], Field(max_length=40)] = []
+
+
+class LabReportOut(LabReportIn):
+    id: int
+    total: Amount
+    created_at: datetime
+    updated_at: datetime
 
 class BillDeleteOut(BaseModel):
     model_config = _config

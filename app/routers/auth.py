@@ -8,6 +8,7 @@ from app.identity import is_phone_identifier, normalize_email, normalize_phone
 from app.models import User
 from app.schemas import LoginIn, RegisterIn, SetupStatus, UserOut
 from app.security import (
+    DEACTIVATED_MESSAGE,
     clear_session_cookie,
     get_current_user,
     hash_password,
@@ -76,7 +77,7 @@ def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
     if not verify_password(data.password, user.password_hash if user else None) or user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Incorrect email/phone number or password")
     if not user.is_active:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "This account has been deactivated")
+        raise HTTPException(status.HTTP_403_FORBIDDEN, DEACTIVATED_MESSAGE)
     set_session_cookie(response, user)
     return UserOut.of(user)
 

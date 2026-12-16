@@ -58,6 +58,8 @@ def clear_session_cookie(response: Response) -> None:
 
 
 _unauthorized = HTTPException(status.HTTP_401_UNAUTHORIZED, "Please log in to continue")
+# The frontend matches this text (DEACTIVATED_MESSAGE in lib/api.ts) to sign the person out.
+DEACTIVATED_MESSAGE = "This account has been deactivated"
 
 
 def get_current_user(
@@ -75,8 +77,10 @@ def get_current_user(
         raise _unauthorized
     # Looked up on every request so deactivation and role changes apply immediately.
     user = db.get(User, user_id)
-    if user is None or not user.is_active:
+    if user is None:
         raise _unauthorized
+    if not user.is_active:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, DEACTIVATED_MESSAGE)
     return user
 
 

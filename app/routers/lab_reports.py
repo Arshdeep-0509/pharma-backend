@@ -1,10 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+import re
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import LabReport
-from app.schemas import LabReportIn, LabReportOut
+from app.pagination import paginate
+from app.schemas import LabReportIn, LabReportOut, LabReportPage
 from app.security import require_roles
 
 router = APIRouter(prefix="/api/lab-reports", tags=["lab reports"])
@@ -30,9 +33,25 @@ def _get(db: Session, report_id: int) -> LabReport:
     return report
 
 
-@router.get("", response_model=list[LabReportOut])
-def list_reports(limit: int = 50, db: Session = Depends(get_db)):
-    return db.scalars(select(LabReport).order_by(LabReport.id.desc()).limit(min(limit, 200))).all()
+@router.get("", response_model=LabReportPage)
+def list_reports(
+    q: str = Query("", max_length=200),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100, alias="pageSize"),
+    db: Session = Depends(get_db),
+):
+    """All reports, newest first. `q` matches report number, patient name, phone or doctor."""
+    query = select(LabReport)
+    if q := q.strip():
+        matches = [
+            column.icontains(q, autoescape=True)
+            for column in (LabReport.patient_name, LabReport.patient_phone, LabReport.doctor_name)
+        ]
+        # "LR-00042", "lr42" and "42" all find report 42.
+        if number := re.fullmatch(r"(?:LR-?)?0*(\d{1,9})", q, re.IGNORECASE):
+            matches.append(LabReport.id == int(number[1]))
+        query = query.where(or_(*matches))
+    return paginate(db, query, LabReport.id, page, page_size)
 
 
 @router.get("/{report_id}", response_model=LabReportOut)

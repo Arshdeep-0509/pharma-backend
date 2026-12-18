@@ -226,6 +226,16 @@ class LabReportOut(LabReportIn):
     created_at: datetime
     updated_at: datetime
 
+
+class LabReportPage(BaseModel):
+    model_config = _config
+
+    items: list[LabReportOut]
+    total: int
+    page: int
+    page_size: int
+
+
 class BillDeleteOut(BaseModel):
     model_config = _config
 

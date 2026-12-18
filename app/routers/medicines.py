@@ -7,7 +7,7 @@ from app.database import get_db
 from app.history import record_change, snapshot
 from app.models import Medicine, User
 from app.schemas import MedicineIn, MedicineOut
-from app.security import get_current_user, require_roles
+from app.security import require_permission, require_roles
 
 router = APIRouter(prefix="/api/medicines", tags=["medicines"])
 
@@ -36,19 +36,25 @@ def _commit(
         )
 
 
-@router.get("", response_model=list[MedicineOut])
+# Billing reads the medicine list to sell from, so stock or billing access can read it.
+_can_read = [Depends(require_permission("stock", "billing"))]
+
+
+@router.get("", response_model=list[MedicineOut], dependencies=_can_read)
 def list_medicines(db: Session = Depends(get_db)):
     return db.scalars(select(Medicine).order_by(Medicine.name, Medicine.expiry_date)).all()
 
 
-@router.get("/{medicine_id}", response_model=MedicineOut)
+@router.get("/{medicine_id}", response_model=MedicineOut, dependencies=_can_read)
 def get_medicine(medicine_id: int, db: Session = Depends(get_db)):
     return _get_or_404(db, medicine_id)
 
 
 @router.post("", response_model=MedicineOut, status_code=status.HTTP_201_CREATED)
 def create_medicine(
-    data: MedicineIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)
+    data: MedicineIn,
+    user: User = Depends(require_permission("stock")),
+    db: Session = Depends(get_db),
 ):
     medicine = Medicine(**data.model_dump())
     db.add(medicine)
@@ -61,7 +67,7 @@ def create_medicine(
 def update_medicine(
     medicine_id: int,
     data: MedicineIn,
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_permission("stock")),
     db: Session = Depends(get_db),
 ):
     medicine = _get_or_404(db, medicine_id, lock=True)

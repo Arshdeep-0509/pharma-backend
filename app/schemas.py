@@ -245,7 +245,9 @@ class BillDeleteOut(BaseModel):
     skipped_lines: int
 
 
-Role = Literal["developer", "admin", "user"]
+Role = Literal["developer", "admin", "staff_nurse", "physiotherapist"]
+# Roles whose page access is set by the switches below; developers and admins see everything.
+StaffRole = Literal["staff_nurse", "physiotherapist"]
 Phone = Annotated[str, AfterValidator(normalize_phone)]
 Email = Annotated[str, StringConstraints(max_length=254), AfterValidator(normalize_email)]
 Password = Annotated[str, StringConstraints(min_length=8, max_length=128)]
@@ -278,8 +280,12 @@ class UserCreate(BaseModel):
     email: Email
     full_name: FullName
     password: Password
-    role: Literal["admin", "user"]
+    role: Literal["admin", "staff_nurse", "physiotherapist"]
     can_create_admins: bool = False
+    # Page access for staff roles. Left out: the role's defaults.
+    can_stock: bool | None = None
+    can_billing: bool | None = None
+    can_lab: bool | None = None
 
 
 class UserUpdate(BaseModel):
@@ -287,6 +293,12 @@ class UserUpdate(BaseModel):
 
     is_active: bool | None = None
     can_create_admins: bool | None = None
+    # Staff accounts only. A new role resets the switches to that role's defaults, unless the
+    # same request also sets them.
+    role: StaffRole | None = None
+    can_stock: bool | None = None
+    can_billing: bool | None = None
+    can_lab: bool | None = None
 
 
 class UserOut(BaseModel):
@@ -299,6 +311,9 @@ class UserOut(BaseModel):
     phone: str | None = None
     can_create_admins: bool
     is_active: bool
+    can_stock: bool
+    can_billing: bool
+    can_lab: bool
     created_by_id: int | None
     created_by_name: str | None = None
     created_at: datetime

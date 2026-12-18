@@ -67,7 +67,7 @@ def login(data: LoginIn, response: Response, db: Session = Depends(get_db)):
         if is_phone_identifier(data.identifier):
             identifier, allowed_roles = normalize_phone(data.identifier), {"developer"}
         else:
-            identifier, allowed_roles = normalize_email(data.identifier), {"admin", "user"}
+            identifier, allowed_roles = normalize_email(data.identifier), {"admin", "staff_nurse", "physiotherapist"}
     except ValueError:
         identifier, allowed_roles = None, set()
 

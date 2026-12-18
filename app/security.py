@@ -84,6 +84,27 @@ def get_current_user(
     return user
 
 
+MANAGER_ROLES = ("developer", "admin")
+# Page switch -> User column. Developers and admins have every permission.
+PERMISSIONS = {"stock": "can_stock", "billing": "can_billing", "lab": "can_lab"}
+
+
+def has_permission(user: User, permission: str) -> bool:
+    return user.role in MANAGER_ROLES or bool(getattr(user, PERMISSIONS[permission]))
+
+
+def require_permission(*permissions: str):
+    """Allows the request when the user has any of the given page permissions. Read from the
+    database on every request, so switching one off applies immediately."""
+
+    def dependency(user: User = Depends(get_current_user)) -> User:
+        if not any(has_permission(user, p) for p in permissions):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "You don't have permission to do this")
+        return user
+
+    return dependency
+
+
 def require_roles(*roles: str):
     def dependency(user: User = Depends(get_current_user)) -> User:
         if user.role not in roles:

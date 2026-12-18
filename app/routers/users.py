@@ -14,10 +14,26 @@ router = APIRouter(prefix="/api/users", tags=["users"])
 
 manager = require_roles("developer", "admin")
 
+STAFF_ROLES = ("staff_nurse", "physiotherapist")
+SWITCHES = ("can_stock", "can_billing", "can_lab")
+# Page access a staff role starts with; admins can change it per person afterwards.
+ROLE_DEFAULTS = {
+    "staff_nurse": {"can_stock": True, "can_billing": True, "can_lab": True},
+    "physiotherapist": {"can_stock": False, "can_billing": False, "can_lab": False},
+}
+
+
+def _set_access(user: User, data) -> None:
+    """Apply the switches given in `data`; the others keep their current value."""
+    for field in SWITCHES:
+        value = getattr(data, field)
+        if value is not None:
+            setattr(user, field, value)
+
 
 def can_create(actor: User, role: str) -> bool:
-    """Developer: admins and users. Admin: users, plus admins if a developer allowed it."""
-    if role == "user":
+    """Developer: admins and staff. Admin: staff, plus admins if a developer allowed it."""
+    if role in STAFF_ROLES:
         return actor.role in ("developer", "admin")
     if role == "admin":
         return actor.role == "developer" or (actor.role == "admin" and actor.can_create_admins)
@@ -62,7 +78,10 @@ def create_user(data: UserCreate, actor: User = Depends(manager), db: Session = 
         role=data.role,
         can_create_admins=data.can_create_admins,
         created_by_id=actor.id,
+        **ROLE_DEFAULTS.get(data.role, dict.fromkeys(SWITCHES, True)),
     )
+    if data.role in STAFF_ROLES:
+        _set_access(user, data)
     db.add(user)
     try:
         db.commit()
@@ -91,6 +110,18 @@ def update_user(
         target.can_create_admins = data.can_create_admins
     if data.is_active is not None:
         target.is_active = data.is_active
+
+    changes_access = data.role is not None or any(getattr(data, f) is not None for f in SWITCHES)
+    if changes_access and target.role not in STAFF_ROLES:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Role and page access can only be changed for staff nurses and physiotherapists",
+        )
+    if data.role is not None and data.role != target.role:
+        target.role = data.role
+        for field, value in ROLE_DEFAULTS[data.role].items():
+            setattr(target, field, value)
+    _set_access(target, data)
 
     db.commit()
     db.refresh(target)

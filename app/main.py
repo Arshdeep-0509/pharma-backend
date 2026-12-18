@@ -7,7 +7,7 @@ from sqlalchemy import text
 from app.config import settings
 from app.database import Base, engine
 from app.routers import auth, bills, lab_reports, medicines, stock_history, users
-from app.security import get_current_user
+from app.security import get_current_user, require_permission
 
 
 @asynccontextmanager
@@ -35,6 +35,26 @@ def _add_missing_columns() -> None:
         conn.execute(text("ALTER TABLE bill_items ADD COLUMN IF NOT EXISTS expiry_date DATE"))
         # Login identifiers became emails (up to 254 chars) after the table was first created.
         conn.execute(text("ALTER TABLE users ALTER COLUMN username TYPE VARCHAR(254)"))
+        # Page access switches. Existing accounts keep full access (all on).
+        conn.execute(text(
+            "ALTER TABLE users"
+            " ADD COLUMN IF NOT EXISTS can_stock BOOLEAN NOT NULL DEFAULT TRUE,"
+            " ADD COLUMN IF NOT EXISTS can_billing BOOLEAN NOT NULL DEFAULT TRUE,"
+            " ADD COLUMN IF NOT EXISTS can_lab BOOLEAN NOT NULL DEFAULT TRUE"
+        ))
+        # The "user" role became "staff_nurse" when physiotherapists were added. Done once:
+        # skipped when the constraint already allows the new roles.
+        rule = conn.scalar(text(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint"
+            " WHERE conrelid = 'users'::regclass AND conname = 'ck_user_role'"
+        ))
+        if rule is None or "physiotherapist" not in rule:
+            conn.execute(text("ALTER TABLE users DROP CONSTRAINT IF EXISTS ck_user_role"))
+            conn.execute(text("UPDATE users SET role = 'staff_nurse' WHERE role = 'user'"))
+            conn.execute(text(
+                "ALTER TABLE users ADD CONSTRAINT ck_user_role CHECK"
+                " (role IN ('developer', 'admin', 'staff_nurse', 'physiotherapist'))"
+            ))
 
 
 app = FastAPI(title="PharmaStock API", version="1.0.0", lifespan=lifespan)
@@ -49,11 +69,11 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(users.router)
-# Inventory and billing need a logged-in account (any role).
-_login_required = [Depends(get_current_user)]
-app.include_router(medicines.router, dependencies=_login_required)
-app.include_router(bills.router, dependencies=_login_required)
-app.include_router(lab_reports.router, dependencies=_login_required)
+# Each area needs a logged-in account with that page's switch on (admins and developers always
+# pass). Medicines check per route: billing also reads the medicine list.
+app.include_router(medicines.router, dependencies=[Depends(get_current_user)])
+app.include_router(bills.router, dependencies=[Depends(require_permission("billing"))])
+app.include_router(lab_reports.router, dependencies=[Depends(require_permission("lab"))])
 app.include_router(stock_history.router)  # admins and developers only, see the router
 
 

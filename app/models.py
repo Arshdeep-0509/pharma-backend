@@ -13,6 +13,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     func,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -148,12 +149,16 @@ class LabReport(Base):
 
 
 class User(Base):
-    """App account. Roles: developer > admin > user. `created_by_id` forms the hierarchy that
-    decides which accounts an admin can see (everything created below them)."""
+    """App account. Roles: developer > admin > staff_nurse / physiotherapist. `created_by_id`
+    forms the hierarchy that decides which accounts an admin can see (everything created below
+    them). Staff nurses and physiotherapists only reach the pages their can_* switches allow;
+    developers and admins reach everything."""
 
     __tablename__ = "users"
     __table_args__ = (
-        CheckConstraint("role IN ('developer', 'admin', 'user')", name="ck_user_role"),
+        CheckConstraint(
+            "role IN ('developer', 'admin', 'staff_nurse', 'physiotherapist')", name="ck_user_role"
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -165,6 +170,10 @@ class User(Base):
     # Granted by a developer; lets an admin create other admins.
     can_create_admins: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Page access switches for staff nurses and physiotherapists (ignored for admins/developers).
+    can_stock: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    can_billing: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    can_lab: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     created_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), index=True
     )

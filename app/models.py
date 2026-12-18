@@ -51,10 +51,15 @@ class Bill(Base):
     patient_phone: Mapped[str | None] = mapped_column(String(20))
     patient_address: Mapped[str | None] = mapped_column(String(300))
     payment_mode: Mapped[str] = mapped_column(String(20), default="Cash")
+    # Optional discount in rupees, already taken off `total`.
+    discount: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=0, server_default="0")
     total: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), index=True
     )
+    # Times edited after it was created; the earlier versions are in bill_revisions.
+    edit_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    edited_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     items: Mapped[list["BillItem"]] = relationship(
         back_populates="bill", cascade="all, delete-orphan", lazy="selectin", order_by="BillItem.id"
@@ -119,6 +124,69 @@ class StockHistory(Base):
     user_id: Mapped[int] = mapped_column(Integer)
     user_name: Mapped[str] = mapped_column(String(200))
     user_login: Mapped[str] = mapped_column(String(254))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+
+
+class BillEditRequest(Base):
+    """A staff member's request to edit a bill. An admin or developer approves or rejects it;
+    an approval allows one edit by the requester within 24 hours.
+    Status: pending, approved, rejected, used, expired or cancelled (bill deleted).
+    Names and bill details are copied in so the record outlives the bill and the accounts."""
+
+    __tablename__ = "bill_edit_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bill_id: Mapped[int] = mapped_column(Integer, index=True)
+    bill_customer: Mapped[str | None] = mapped_column(String(200))
+    bill_total: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    reason: Mapped[str] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(20), index=True)
+    requested_by_id: Mapped[int] = mapped_column(Integer, index=True)
+    requested_by_name: Mapped[str] = mapped_column(String(200))
+    requested_by_login: Mapped[str] = mapped_column(String(254))
+    decided_by_name: Mapped[str | None] = mapped_column(String(200))
+    decision_note: Mapped[str | None] = mapped_column(String(500))
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class BillRevision(Base):
+    """The bill as it was before an edit, so the original is never lost."""
+
+    __tablename__ = "bill_revisions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    bill_id: Mapped[int] = mapped_column(Integer, index=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    total_before: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    total_after: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    edited_by_id: Mapped[int] = mapped_column(Integer)
+    edited_by_name: Mapped[str] = mapped_column(String(200))
+    edited_by_login: Mapped[str] = mapped_column(String(254))
+    request_id: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+
+
+class Notification(Base):
+    """One message for one person, e.g. a new edit request or a decision on one."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    title: Mapped[str] = mapped_column(String(200))
+    message: Mapped[str] = mapped_column(String(1000))
+    request_id: Mapped[int | None] = mapped_column(Integer)
+    bill_id: Mapped[int | None] = mapped_column(Integer)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), index=True
     )

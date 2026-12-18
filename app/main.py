@@ -1,12 +1,26 @@
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import text
 
 from app.config import settings
-from app.database import Base, engine
-from app.routers import auth, bills, lab_reports, medicines, stock_history, users
+from app.database import Base, SessionLocal, engine
+from app.notifications import expire_due
+from app.realtime import hub
+from app.routers import (
+    auth,
+    bills,
+    edit_requests,
+    lab_reports,
+    medicines,
+    notifications,
+    reports,
+    stock_history,
+    users,
+)
 from app.security import get_current_user, require_permission
 
 
@@ -15,7 +29,29 @@ async def lifespan(_: FastAPI):
     # Creates missing tables on startup. Swap for Alembic migrations once the schema evolves.
     Base.metadata.create_all(bind=engine)
     _add_missing_columns()
+    hub.bind(asyncio.get_running_loop())
+    expiry = asyncio.create_task(_expire_approvals())
     yield
+    expiry.cancel()
+    with suppress(asyncio.CancelledError):
+        await expiry
+
+
+def _expire_once() -> None:
+    with SessionLocal() as db:
+        messages = expire_due(db)
+        db.commit()
+    hub.publish(messages)
+
+
+async def _expire_approvals() -> None:
+    """Every minute, expire bill edit approvals older than 24 hours and tell the requesters."""
+    while True:
+        await asyncio.sleep(60)
+        try:
+            await asyncio.to_thread(_expire_once)
+        except Exception:
+            logging.getLogger(__name__).exception("Expiring bill edit approvals failed")
 
 
 def _add_missing_columns() -> None:
@@ -30,7 +66,10 @@ def _add_missing_columns() -> None:
             " ADD COLUMN IF NOT EXISTS doctor_name VARCHAR(200),"
             " ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(20) NOT NULL DEFAULT 'Cash',"
             " ADD COLUMN IF NOT EXISTS patient_phone VARCHAR(20),"
-            " ADD COLUMN IF NOT EXISTS patient_address VARCHAR(300)"
+            " ADD COLUMN IF NOT EXISTS patient_address VARCHAR(300),"
+            " ADD COLUMN IF NOT EXISTS discount NUMERIC(12, 2) NOT NULL DEFAULT 0,"
+            " ADD COLUMN IF NOT EXISTS edit_count INTEGER NOT NULL DEFAULT 0,"
+            " ADD COLUMN IF NOT EXISTS edited_at TIMESTAMP WITH TIME ZONE"
         ))
         conn.execute(text("ALTER TABLE bill_items ADD COLUMN IF NOT EXISTS expiry_date DATE"))
         # Login identifiers became emails (up to 254 chars) after the table was first created.
@@ -75,6 +114,10 @@ app.include_router(medicines.router, dependencies=[Depends(get_current_user)])
 app.include_router(bills.router, dependencies=[Depends(require_permission("billing"))])
 app.include_router(lab_reports.router, dependencies=[Depends(require_permission("lab"))])
 app.include_router(stock_history.router)  # admins and developers only, see the router
+app.include_router(reports.router)  # admins and developers only, see the router
+# Each route checks its own access; the WebSocket can't use request dependencies.
+app.include_router(edit_requests.router)
+app.include_router(notifications.router)
 
 
 @app.get("/api/health", tags=["health"])

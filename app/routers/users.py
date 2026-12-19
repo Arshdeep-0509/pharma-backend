@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.models import User
+from app.realtime import hub
 from app.schemas import UserCreate, UserOut, UserUpdate
 from app.security import hash_password, require_roles
 
@@ -125,4 +126,6 @@ def update_user(
 
     db.commit()
     db.refresh(target)
+    if not target.is_active:
+        hub.close_user(target.id)  # end their live notification connection too
     return UserOut.of(target)

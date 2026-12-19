@@ -81,6 +81,8 @@ class BillIn(BaseModel):
     patient_phone: Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)] | None = None
     patient_address: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] | None = None
     payment_mode: Literal["Cash", "UPI", "Card"] = "Cash"
+    # Optional, in rupees; can't be more than the bill (checked when the bill is created).
+    discount: Price = Decimal(0)
     items: list[BillItemIn] = []
     charges: Annotated[list[BillChargeIn], Field(max_length=100)] = []
 
@@ -113,10 +115,88 @@ class BillOut(BaseModel):
     patient_phone: str | None = None
     patient_address: str | None = None
     payment_mode: str
+    discount: Amount = Decimal(0)
     total: Amount
     created_at: datetime
+    edit_count: int = 0
+    edited_at: datetime | None = None
     items: list[BillItemOut]
     charges: list[BillChargeOut] = []
+
+
+class BillRevisionOut(BaseModel):
+    """The bill before one edit. `snapshot` is the full bill as it was (BillOut's JSON)."""
+
+    model_config = _config
+
+    id: int
+    bill_id: int
+    revision: int
+    total_before: Amount
+    total_after: Amount
+    edited_by_name: str
+    edited_by_login: str
+    request_id: int | None
+    created_at: datetime
+    snapshot: dict
+
+
+# --- Bill edit requests and notifications ------------------------------------------------
+
+EditRequestStatus = Literal["pending", "approved", "rejected", "used", "expired", "cancelled"]
+
+
+class EditRequestIn(BaseModel):
+    model_config = _config
+
+    bill_id: int
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class DecisionIn(BaseModel):
+    model_config = _config
+
+    note: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)] | None = None
+
+
+class EditRequestOut(BaseModel):
+    model_config = _config
+
+    id: int
+    bill_id: int
+    bill_customer: str | None
+    bill_total: Amount
+    reason: str
+    status: EditRequestStatus
+    requested_by_id: int
+    requested_by_name: str
+    requested_by_login: str
+    decided_by_name: str | None
+    decision_note: str | None
+    decided_at: datetime | None
+    expires_at: datetime | None
+    used_at: datetime | None
+    created_at: datetime
+
+
+class NotificationOut(BaseModel):
+    model_config = _config
+
+    id: int
+    kind: str
+    title: str
+    message: str
+    request_id: int | None
+    bill_id: int | None
+    read_at: datetime | None
+    created_at: datetime
+
+
+class NotificationList(BaseModel):
+    model_config = _config
+
+    items: list[NotificationOut]
+    unread: int
 
 
 class BillPage(BaseModel):
@@ -130,7 +210,7 @@ class BillPage(BaseModel):
 
 # --- Stock history -----------------------------------------------------------------------
 
-StockAction = Literal["added", "edited", "deleted", "sold", "bill_deleted"]
+StockAction = Literal["added", "edited", "deleted", "sold", "bill_deleted", "bill_edited"]
 
 
 class StockChange(BaseModel):
@@ -154,6 +234,67 @@ class StockHistoryOut(BaseModel):
     user_name: str
     user_login: str
     created_at: datetime
+
+
+class PaymentModeTotal(BaseModel):
+    model_config = _config
+
+    mode: str
+    count: int
+    total: Amount
+
+
+class MedicineSold(BaseModel):
+    model_config = _config
+
+    name: str
+    batch_no: str
+    units: int
+    amount: Amount
+
+
+class ChargeTotal(BaseModel):
+    model_config = _config
+
+    category: str
+    total: Amount
+
+
+class PersonActivity(BaseModel):
+    """What one person did that day. `bills` counts only bills with medicines, since only
+    medicine sales are recorded against a person."""
+
+    model_config = _config
+
+    user_name: str
+    user_login: str
+    added: int
+    restocked: int
+    edited: int
+    deleted: int
+    bills: int
+    units_sold: int
+
+
+class DailyReport(BaseModel):
+    model_config = _config
+
+    date: date
+    bill_count: int
+    bill_total: Amount
+    units_sold: int
+    payment_modes: list[PaymentModeTotal]
+    medicines_sold: list[MedicineSold]
+    charges: list[ChargeTotal]
+    # New batches entered, and existing batches whose quantity went up (stock arriving).
+    new_batches: list[StockHistoryOut]
+    restocked: list[StockHistoryOut]
+    # Other edits to existing batches (quantity down, price, expiry, name or batch no.).
+    edited: list[StockHistoryOut]
+    deleted: list[StockHistoryOut]
+    people: list[PersonActivity]
+    # Bills edited on this day (whenever they were created), with who edited them.
+    bill_edits: list[BillRevisionOut] = []
 
 
 class StockHistoryPage(BaseModel):

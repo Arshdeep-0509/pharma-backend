@@ -62,6 +62,19 @@ _unauthorized = HTTPException(status.HTTP_401_UNAUTHORIZED, "Please log in to co
 DEACTIVATED_MESSAGE = "This account has been deactivated"
 
 
+def user_from_token(token: str | None, db: Session) -> User | None:
+    """The active account a session token belongs to, or None. Used by the WebSocket, which
+    can't use the request dependencies below."""
+    if not token:
+        return None
+    try:
+        user_id = int(jwt.decode(token, settings.jwt_secret, algorithms=[ALGORITHM])["sub"])
+    except (jwt.PyJWTError, KeyError, ValueError):
+        return None
+    user = db.get(User, user_id)
+    return user if user is not None and user.is_active else None
+
+
 def get_current_user(
     request: Request,
     bearer: HTTPAuthorizationCredentials | None = Depends(_bearer),

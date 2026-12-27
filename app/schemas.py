@@ -108,6 +108,7 @@ class BillOut(BaseModel):
     model_config = _config
 
     id: int
+    patient_id: int | None = None
     customer_name: str | None
     patient_age: int | None
     patient_gender: str | None
@@ -377,6 +378,105 @@ class LabReportPage(BaseModel):
     page_size: int
 
 
+# --- Patients and physiotherapy ----------------------------------------------------------
+
+PatientName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+VisitDate = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 1, 1))]
+Notes = Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)]
+
+
+class PatientMatch(BaseModel):
+    """What billing sees about a registered patient: never any physiotherapy details."""
+
+    model_config = _config
+
+    id: int
+    name: str
+    phone: str
+    age: int | None
+    gender: str | None
+
+
+class PatientIn(BaseModel):
+    model_config = _config
+
+    name: PatientName
+    phone: Annotated[str, AfterValidator(normalize_phone)]
+    age: Annotated[int, Field(ge=0, le=150)]
+    gender: Literal["M", "F", "O"]
+
+
+class PhysioSlotIn(BaseModel):
+    model_config = _config
+
+    start_date: VisitDate
+    chief_complaint: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    diagnosis: Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)] | None = None
+    examination: Notes | None = None
+    treatment: Notes | None = None
+    # For the whole course, not per session.
+    charges: Price
+    session_count: Annotated[int, Field(ge=1, le=100)]
+
+
+class PhysioPatientCreate(PatientIn):
+    slot: PhysioSlotIn
+
+
+class PhysioSessionIn(BaseModel):
+    model_config = _config
+
+    session_date: VisitDate
+    status: Literal["pending", "done", "missed"]
+    report: Notes | None = None
+
+
+class PhysioSessionOut(PhysioSessionIn):
+    id: int
+    number: int
+    updated_by_name: str | None
+    updated_at: datetime | None
+
+
+class PhysioSlotOut(BaseModel):
+    model_config = _config
+
+    id: int
+    start_date: date
+    chief_complaint: str
+    diagnosis: str | None
+    examination: str | None
+    treatment: str | None
+    charges: Amount
+    created_by_name: str
+    created_at: datetime
+    sessions: list[PhysioSessionOut]
+
+
+class PhysioPatientOut(PatientMatch):
+    created_at: datetime
+    slots: list[PhysioSlotOut]
+
+
+class PhysioPatientRow(PatientMatch):
+    """A line in the patient list, with progress on the latest slot."""
+
+    created_at: datetime
+    slot_count: int
+    sessions_done: int
+    sessions_pending: int
+    sessions_total: int
+
+
+class PhysioPatientPage(BaseModel):
+    model_config = _config
+
+    items: list[PhysioPatientRow]
+    total: int
+    page: int
+    page_size: int
+
+
 class BillDeleteOut(BaseModel):
     model_config = _config
 
@@ -427,6 +527,7 @@ class UserCreate(BaseModel):
     can_stock: bool | None = None
     can_billing: bool | None = None
     can_lab: bool | None = None
+    can_physio: bool | None = None
 
 
 class UserUpdate(BaseModel):
@@ -440,6 +541,7 @@ class UserUpdate(BaseModel):
     can_stock: bool | None = None
     can_billing: bool | None = None
     can_lab: bool | None = None
+    can_physio: bool | None = None
 
 
 class UserOut(BaseModel):
@@ -455,6 +557,7 @@ class UserOut(BaseModel):
     can_stock: bool
     can_billing: bool
     can_lab: bool
+    can_physio: bool
     created_by_id: int | None
     created_by_name: str | None = None
     created_at: datetime

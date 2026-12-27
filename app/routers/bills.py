@@ -11,6 +11,7 @@ from app.history import record_change, snapshot
 from app.models import Bill, BillCharge, BillEditRequest, BillItem, BillRevision, Medicine, User
 from app.notifications import aware, end_requests, request_messages, utcnow
 from app.pagination import paginate
+from app.patients import link_bill, patient_number, require_identity
 from app.realtime import hub
 from app.schemas import BillDeleteOut, BillIn, BillOut, BillPage, BillRevisionOut
 from app.security import MANAGER_ROLES, get_current_user, require_roles
@@ -35,6 +36,8 @@ def list_bills(
         # "INV-00042", "inv42" and "42" all find bill 42.
         if number := re.fullmatch(r"(?:INV-?)?0*(\d{1,9})", q, re.IGNORECASE):
             matches.append(Bill.id == int(number[1]))
+        if (patient_id := patient_number(q)) and not q.isdigit():
+            matches.append(Bill.patient_id == patient_id)
         query = query.where(or_(*matches))
     return paginate(db, query, Bill.id, page, page_size)
 
@@ -59,7 +62,9 @@ def list_revisions(bill_id: int, db: Session = Depends(get_db)):
 def create_bill(
     data: BillIn, user: User = Depends(get_current_user), db: Session = Depends(get_db)
 ):
-    """Create a bill and deduct the sold quantities from stock in one transaction."""
+    """Create a bill and deduct the sold quantities from stock in one transaction. The patient's
+    name and phone are required; they are added to the patient records if new."""
+    phone = require_identity(data.customer_name, data.patient_phone)
     wanted = Counter()
     for item in data.items:
         wanted[item.medicine_id] += item.quantity
@@ -97,7 +102,7 @@ def create_bill(
         patient_age=data.patient_age,
         patient_gender=data.patient_gender,
         doctor_name=data.doctor_name or None,
-        patient_phone=data.patient_phone or None,
+        patient_phone=phone,
         patient_address=data.patient_address or None,
         payment_mode=data.payment_mode,
         discount=data.discount,
@@ -128,6 +133,7 @@ def create_bill(
     )
 
     db.add(bill)
+    link_bill(db, bill)
     db.flush()  # assigns the bill number recorded in the stock history
     for m in medicines.values():
         record_change(db, user, "sold", m, before[m.id], snapshot(m), bill_id=bill.id)
@@ -153,6 +159,15 @@ def update_bill(
     bill = db.get(Bill, bill_id, with_for_update=True)
     if bill is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Bill not found")
+
+    # Bills from before phone numbers were required can still be edited without one.
+    phone = None
+    if data.patient_phone or bill.patient_phone:
+        unchanged = data.patient_phone and data.patient_phone == bill.patient_phone
+        if unchanged and (data.customer_name or None) == bill.customer_name:
+            phone = bill.patient_phone
+        else:
+            phone = require_identity(data.customer_name, data.patient_phone)
 
     request = None
     now = utcnow()
@@ -254,7 +269,7 @@ def update_bill(
     bill.patient_age = data.patient_age
     bill.patient_gender = data.patient_gender
     bill.doctor_name = data.doctor_name or None
-    bill.patient_phone = data.patient_phone or None
+    bill.patient_phone = phone
     bill.patient_address = data.patient_address or None
     bill.payment_mode = data.payment_mode
     bill.discount = data.discount
@@ -263,6 +278,7 @@ def update_bill(
         + sum(c.price * c.quantity for c in bill.charges)
         - data.discount
     )
+    link_bill(db, bill)
     bill.edit_count = (bill.edit_count or 0) + 1
     bill.edited_at = now
 

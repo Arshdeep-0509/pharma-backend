@@ -16,11 +16,11 @@ router = APIRouter(prefix="/api/users", tags=["users"])
 manager = require_roles("developer", "admin")
 
 STAFF_ROLES = ("staff_nurse", "physiotherapist")
-SWITCHES = ("can_stock", "can_billing", "can_lab")
+SWITCHES = ("can_stock", "can_billing", "can_lab", "can_physio")
 # Page access a staff role starts with; admins can change it per person afterwards.
 ROLE_DEFAULTS = {
-    "staff_nurse": {"can_stock": True, "can_billing": True, "can_lab": True},
-    "physiotherapist": {"can_stock": False, "can_billing": False, "can_lab": False},
+    "staff_nurse": {"can_stock": True, "can_billing": True, "can_lab": True, "can_physio": False},
+    "physiotherapist": {"can_stock": False, "can_billing": False, "can_lab": False, "can_physio": True},
 }
 
 

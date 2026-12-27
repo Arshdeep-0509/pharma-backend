@@ -12,6 +12,7 @@ from sqlalchemy import (
     Numeric,
     String,
     UniqueConstraint,
+    false,
     func,
     true,
 )
@@ -40,10 +41,79 @@ class Medicine(Base):
     )
 
 
+class Patient(Base):
+    """One person, known across the hospital. The number shown to people is DPL-00001 (from `id`).
+    Families share phones, so a patient is identified by phone and name together."""
+
+    __tablename__ = "patients"
+    __table_args__ = (UniqueConstraint("phone", "name_key", name="uq_patient_phone_name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    # The name in lower case with single spaces, so "RAM  Kumar" and "Ram kumar" match.
+    name_key: Mapped[str] = mapped_column(String(200))
+    phone: Mapped[str] = mapped_column(String(10), index=True)
+    age: Mapped[int | None] = mapped_column(Integer)
+    gender: Mapped[str | None] = mapped_column(String(10))
+    # Where they were first registered: billing or physiotherapy.
+    source: Mapped[str] = mapped_column(String(20))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    slots: Mapped[list["PhysioSlot"]] = relationship(
+        back_populates="patient", lazy="selectin", order_by="PhysioSlot.id", passive_deletes="all"
+    )
+
+
+class PhysioSlot(Base):
+    """A physiotherapy course, e.g. 7 sessions for Rs 1545. `charges` is for the whole course."""
+
+    __tablename__ = "physio_slots"
+    __table_args__ = (CheckConstraint("charges >= 0", name="ck_physio_slot_charges_non_negative"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    patient_id: Mapped[int] = mapped_column(ForeignKey("patients.id"), index=True)
+    start_date: Mapped[date] = mapped_column(Date)
+    chief_complaint: Mapped[str] = mapped_column(String(2000))
+    diagnosis: Mapped[str | None] = mapped_column(String(2000))
+    examination: Mapped[str | None] = mapped_column(String(5000))
+    treatment: Mapped[str | None] = mapped_column(String(5000))
+    charges: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    created_by_name: Mapped[str] = mapped_column(String(200))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    patient: Mapped[Patient] = relationship(back_populates="slots")
+    sessions: Mapped[list["PhysioSession"]] = relationship(
+        back_populates="slot", cascade="all, delete-orphan", lazy="selectin", order_by="PhysioSession.number"
+    )
+
+
+class PhysioSession(Base):
+    """One visit of a course, with the report the physiotherapist writes for it."""
+
+    __tablename__ = "physio_sessions"
+    __table_args__ = (
+        UniqueConstraint("slot_id", "number", name="uq_physio_session_slot_number"),
+        CheckConstraint("status IN ('pending', 'done', 'missed')", name="ck_physio_session_status"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    slot_id: Mapped[int] = mapped_column(ForeignKey("physio_slots.id", ondelete="CASCADE"))
+    number: Mapped[int] = mapped_column(Integer)
+    session_date: Mapped[date] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(10), default="pending")
+    report: Mapped[str | None] = mapped_column(String(5000))
+    updated_by_name: Mapped[str | None] = mapped_column(String(200))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    slot: Mapped[PhysioSlot] = relationship(back_populates="sessions")
+
+
 class Bill(Base):
     __tablename__ = "bills"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # Empty on bills without a phone number. The patient details below stay as billed.
+    patient_id: Mapped[int | None] = mapped_column(ForeignKey("patients.id"), index=True)
     customer_name: Mapped[str | None] = mapped_column(String(200))
     patient_age: Mapped[int | None] = mapped_column(Integer)
     patient_gender: Mapped[str | None] = mapped_column(String(10))
@@ -242,6 +312,8 @@ class User(Base):
     can_stock: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     can_billing: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     can_lab: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    # Off unless given: physiotherapy notes are medical records.
+    can_physio: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     created_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), index=True
     )

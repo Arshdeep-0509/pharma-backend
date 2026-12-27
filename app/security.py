@@ -99,7 +99,7 @@ def get_current_user(
 
 MANAGER_ROLES = ("developer", "admin")
 # Page switch -> User column. Developers and admins have every permission.
-PERMISSIONS = {"stock": "can_stock", "billing": "can_billing", "lab": "can_lab"}
+PERMISSIONS = {"stock": "can_stock", "billing": "can_billing", "lab": "can_lab", "physio": "can_physio"}
 
 
 def has_permission(user: User, permission: str) -> bool:

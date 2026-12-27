@@ -2,14 +2,13 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Bill, Patient, PhysioSession, PhysioSlot, User
+from app.models import Patient, PhysioSession, PhysioSlot, User
 from app.notifications import utcnow
 from app.pagination import paginate
-from app.patients import find_or_create, name_key, patient_number
+from app.patients import delete_unused, find_or_create, patient_number, save_details
 from app.schemas import (
     PatientIn,
     PhysioPatientCreate,
@@ -116,29 +115,14 @@ def create_patient(
 def update_patient(patient_id: int, data: PatientIn, db: Session = Depends(get_db)):
     """Correct a patient's details. Admins and developers only. Bills keep what was printed on them."""
     patient = _patient(db, patient_id)
-    patient.name, patient.name_key = " ".join(data.name.split()), name_key(data.name)
-    patient.phone, patient.age, patient.gender = data.phone, data.age, data.gender
-    try:
-        return _saved(db, patient_id)
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "Another patient is already registered with this name and phone number"
-        )
+    save_details(db, patient, data)
+    return patient
 
 
 @router.delete("/patients/{patient_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=managers_only)
 def delete_patient(patient_id: int, db: Session = Depends(get_db)):
     """Admins and developers only, and only for a patient without slots or bills."""
-    patient = _patient(db, patient_id)
-    if patient.slots or db.scalar(select(Bill.id).where(Bill.patient_id == patient_id).limit(1)):
-        raise HTTPException(status.HTTP_409_CONFLICT, "This patient has slots or bills, so it can't be deleted")
-    db.delete(patient)
-    try:
-        db.commit()
-    except IntegrityError:  # a bill or slot was added a moment ago
-        db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "This patient has slots or bills, so it can't be deleted")
+    delete_unused(db, _patient(db, patient_id))
 
 
 @router.post(

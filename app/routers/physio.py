@@ -112,9 +112,9 @@ def create_patient(
     return _saved(db, patient.id)
 
 
-@router.put("/patients/{patient_id}", response_model=PhysioPatientOut)
+@router.put("/patients/{patient_id}", response_model=PhysioPatientOut, dependencies=managers_only)
 def update_patient(patient_id: int, data: PatientIn, db: Session = Depends(get_db)):
-    """Correct a patient's details. Bills keep what was printed on them."""
+    """Correct a patient's details. Admins and developers only. Bills keep what was printed on them."""
     patient = _patient(db, patient_id)
     patient.name, patient.name_key = " ".join(data.name.split()), name_key(data.name)
     patient.phone, patient.age, patient.gender = data.phone, data.age, data.gender
@@ -154,9 +154,9 @@ def add_slot(
     return _saved(db, patient_id)
 
 
-@router.put("/slots/{slot_id}", response_model=PhysioPatientOut)
+@router.put("/slots/{slot_id}", response_model=PhysioPatientOut, dependencies=managers_only)
 def update_slot(slot_id: int, data: PhysioSlotIn, db: Session = Depends(get_db)):
-    """Edit a slot. More sessions are added after the last one; fewer removes sessions from the
+    """Admins and developers only. More sessions are added after the last one; fewer removes them from the
     end, but never one that was attended, missed or has a report."""
     slot = _slot(db, slot_id)
     extra = slot.sessions[data.session_count:]

@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.identity import normalize_phone
 from app.models import Bill, Patient, PhysioSlot
+from app.schemas import PatientIn
 
 
 def name_key(name: str) -> str:
@@ -71,6 +72,32 @@ def find_or_create(
     if patient.gender is None:
         patient.gender = gender
     return patient
+
+
+def save_details(db: Session, patient: Patient, data: PatientIn) -> None:
+    """Correct a patient's details and commit. Bills keep what was printed on them."""
+    patient.name, patient.name_key = " ".join(data.name.split()), name_key(data.name)
+    patient.phone, patient.age, patient.gender = data.phone, data.age, data.gender
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Another patient is already registered with this name and phone number"
+        )
+
+
+def delete_unused(db: Session, patient: Patient) -> None:
+    """Delete a patient who has no slots or bills, and commit."""
+    in_use = HTTPException(status.HTTP_409_CONFLICT, "This patient has slots or bills, so it can't be deleted")
+    if patient.slots or db.scalar(select(Bill.id).where(Bill.patient_id == patient.id).limit(1)):
+        raise in_use
+    db.delete(patient)
+    try:
+        db.commit()
+    except IntegrityError:  # a bill or slot was added a moment ago
+        db.rollback()
+        raise in_use
 
 
 def _only_on(db: Session, patient: Patient, bill: Bill) -> bool:

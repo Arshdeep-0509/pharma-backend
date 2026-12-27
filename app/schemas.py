@@ -458,6 +458,41 @@ class PhysioPatientOut(PatientMatch):
     slots: list[PhysioSlotOut]
 
 
+class PatientRow(PatientMatch):
+    """A line in the hospital-wide patient list."""
+
+    source: str
+    created_at: datetime
+    bill_count: int
+    slot_count: int
+
+
+class PatientPage(BaseModel):
+    model_config = _config
+
+    items: list[PatientRow]
+    total: int
+    page: int
+    page_size: int
+
+
+class PatientBill(BaseModel):
+    model_config = _config
+
+    id: int
+    created_at: datetime
+    doctor_name: str | None
+    payment_mode: str
+    total: Amount
+
+
+class PatientDetails(PatientMatch):
+    source: str
+    created_at: datetime
+    bills: list[PatientBill]
+    slots: list[PhysioSlotOut]
+
+
 class PhysioPatientRow(PatientMatch):
     """A line in the patient list, with progress on the latest slot."""
 
